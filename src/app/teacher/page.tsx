@@ -674,6 +674,15 @@ export default function TeacherDashboard() {
             });
         });
 
+        // Add active class students missing from batchData topics
+        const activeClassStudents = students.filter(st => st.status !== 'Deleted');
+        activeClassStudents.forEach(st => {
+            const stName = st.username || st.name;
+            if (stName && !studentMap[stName]) {
+                studentMap[stName] = { name: stName, totalPercentage: 0, presentCount: 0, naCount: 0, testMarks: {} };
+            }
+        });
+
         Object.values(studentMap).forEach(student => {
             if (student.presentCount > 0) {
                 student.averagePercentage = student.totalPercentage / student.presentCount;
@@ -685,7 +694,45 @@ export default function TeacherDashboard() {
         });
 
         return Object.values(studentMap).sort((a, b) => b.averagePercentage - a.averagePercentage);
-    }, [batchData]);
+    }, [batchData, students]);
+
+    const tableData = useMemo(() => {
+        if (!topicDetails) return [];
+
+        const activeClassStudents = students.filter(s => s.status !== 'Deleted');
+        const existingStudentNames = new Set((topicDetails.students || []).map((s: any) => s.name));
+
+        const result = (topicDetails.students || []).map((s: any) => ({
+            date: topicDetails.date,
+            topic: topicDetails.topicName,
+            subject: selectedSubject,
+            totalMarks: topicDetails.totalMarks,
+            classAverage: topicDetails.classAverage,
+            topperMarks: topicDetails.topperMarks,
+            ...s
+        }));
+
+        activeClassStudents.forEach(st => {
+            const stName = st.username || st.name;
+            if (stName && !existingStudentNames.has(stName)) {
+                result.push({
+                    date: topicDetails.date,
+                    topic: topicDetails.topicName,
+                    subject: selectedSubject,
+                    totalMarks: topicDetails.totalMarks,
+                    classAverage: topicDetails.classAverage,
+                    topperMarks: topicDetails.topperMarks,
+                    name: stName,
+                    marks: -1, // NA
+                    percentage: null,
+                    rank: null,
+                    comments: null
+                });
+            }
+        });
+
+        return result;
+    }, [topicDetails, selectedSubject, students]);
 
     if (status === 'loading') return <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', color: '#64748b' }}>Loading...</div>;
     if (!session) return null;
@@ -695,16 +742,6 @@ export default function TeacherDashboard() {
         'Class Average': topic.classAveragePercentage ?? 0,
         'Topper': topic.topperPercentage ?? 0
     }));
-
-    const tableData = topicDetails ? topicDetails.students.map((s: any) => ({
-        date: topicDetails.date,
-        topic: topicDetails.topicName,
-        subject: selectedSubject,
-        totalMarks: topicDetails.totalMarks,
-        classAverage: topicDetails.classAverage,
-        topperMarks: topicDetails.topperMarks,
-        ...s
-    })) : [];
 
     const overallAvg = batchData.length > 0
         ? Math.round(batchData.reduce((a: number, c: any) => a + (c.classAveragePercentage || 0), 0) / batchData.length)
@@ -719,10 +756,19 @@ export default function TeacherDashboard() {
     const handleDownloadTopic = (topic: any) => {
         try {
             const d = new Date(topic.date);
+            const activeClassStudents = students.filter(st => st.status !== 'Deleted');
+            const existingNames = new Set((topic.students || []).map((s: any) => s.name));
+            const topicStudents = [...(topic.students || [])];
+            activeClassStudents.forEach(st => {
+                const stName = st.username || st.name;
+                if (stName && !existingNames.has(stName)) {
+                    topicStudents.push({ name: stName, marks: -1, comments: '' });
+                }
+            });
             const wsData = [
                 ["Date", d.toLocaleDateString(), "Total Marks", topic.totalMarks],
                 ["Name", "Marks", "Comments"],
-                ...(topic.students || []).map((s: any) => [s.name, s.marks !== null ? s.marks : 'AB', s.comments || ''])
+                ...topicStudents.map((s: any) => [s.name, s.marks === -1 ? 'NA' : (s.marks !== null ? s.marks : 'AB'), s.comments || ''])
             ];
             const ws = xlsx.utils.aoa_to_sheet(wsData);
             const wb = xlsx.utils.book_new();
@@ -1429,7 +1475,7 @@ export default function TeacherDashboard() {
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {tableData.sort((a: any, b: any) => (a.rank || 999) - (b.rank || 999)).map((student: any, idx: number) => (
+                                                {[...tableData].sort((a: any, b: any) => ((a.rank || 999) - (b.rank || 999)) || String(a.name).localeCompare(String(b.name))).map((student: any, idx: number) => (
                                                     <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9', backgroundColor: idx % 2 === 0 ? '#fff' : '#f8fafc' }}>
                                                         <td style={{ padding: '0.75rem', textAlign: 'center', fontWeight: 'bold', color: '#7c3aed' }}>{student.rank !== null ? `#${student.rank}` : '-'}</td>
                                                         <td

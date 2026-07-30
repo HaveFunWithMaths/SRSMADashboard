@@ -190,7 +190,29 @@ export async function updatePerformanceEntry(
         RETURNING id
     `;
 
-    return result.length > 0;
+    if (result.length > 0) return true;
+
+    // If row didn't exist (e.g. new student added to class), lookup test_date and total_marks from existing topic rows
+    const topicInfo = await sql`
+        SELECT test_date, total_marks
+        FROM performance_marks
+        WHERE class_name = ${className}
+          AND subject = ${subject}
+          AND topic = ${topicName}
+        LIMIT 1
+    `;
+
+    if (topicInfo.length > 0) {
+        await sql`
+            INSERT INTO performance_marks (class_name, subject, topic, test_date, total_marks, student_name, marks, comments)
+            VALUES (${className}, ${subject}, ${topicName}, ${topicInfo[0].test_date}, ${topicInfo[0].total_marks}, ${studentName}, ${marks}, ${comments})
+            ON CONFLICT (class_name, subject, topic, student_name)
+            DO UPDATE SET marks = EXCLUDED.marks, comments = EXCLUDED.comments
+        `;
+        return true;
+    }
+
+    return false;
 }
 
 export async function updateTopicDetails(

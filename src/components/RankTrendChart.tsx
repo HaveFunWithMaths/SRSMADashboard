@@ -1,5 +1,6 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { COLORS } from '@/lib/designTokens';
 import FullScreenChart from '@/components/FullScreenChart';
@@ -12,19 +13,60 @@ interface RankTrendChartProps {
 const SUBJECT_COLORS = COLORS.subjects;
 
 export default function RankTrendChart({ data, subject }: RankTrendChartProps) {
+    const [showAll, setShowAll] = useState(false);
+
+    useEffect(() => {
+        setShowAll(false);
+    }, [subject, data]);
+
     const subjectColor = SUBJECT_COLORS[subject as keyof typeof SUBJECT_COLORS] || SUBJECT_COLORS['default'];
+    const visibleData = showAll || data.length <= 10 ? data : data.slice(-10);
 
     // Filter out null ranks or create gap? Recharts handles nulls by creating gaps.
-    const chartData = data.map(d => ({
+    const chartData = visibleData.map(d => ({
         topic: d.topic,
         rank: d.rank ?? null
     }));
 
-    const maxTopicLength = Math.max(...data.map(d => (d && typeof d.topic === 'string') ? d.topic.length : 0), 10);
+    const maxTopicLength = Math.max(...visibleData.map(d => (d && typeof d.topic === 'string') ? d.topic.length : 0), 10);
     const xAxisHeight = Math.min(Math.max(60, maxTopicLength * 4), 120);
 
     return (
         <div>
+            {data.length > 10 && (
+                <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '0.75rem',
+                    paddingBottom: '0.5rem',
+                    borderBottom: '1px solid #f1f5f9'
+                }}>
+                    <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 500 }}>
+                        {showAll ? `Showing all ${data.length} topics` : `Showing last 10 of ${data.length} topics`}
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => setShowAll(prev => !prev)}
+                        style={{
+                            padding: '0.3rem 0.65rem',
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            color: subjectColor,
+                            backgroundColor: `${subjectColor}15`,
+                            border: `1px solid ${subjectColor}40`,
+                            borderRadius: '0.375rem',
+                            cursor: 'pointer',
+                            transition: 'all 0.2s ease',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.35rem'
+                        }}
+                    >
+                        {showAll ? 'Show Last 10' : `Show All (${data.length})`}
+                    </button>
+                </div>
+            )}
             <FullScreenChart height={350}>
                 <ResponsiveContainer>
                     <LineChart
