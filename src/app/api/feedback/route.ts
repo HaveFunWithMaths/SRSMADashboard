@@ -18,9 +18,13 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ success: false, error: 'Message is required' }, { status: 400 });
         }
 
+        const resolvedStudentName = studentName && String(studentName).trim() 
+            ? String(studentName).trim() 
+            : (session.user?.name || null);
+
         await saveFeedback(
             parentName ? String(parentName).trim() : null,
-            studentName ? String(studentName).trim() : null,
+            resolvedStudentName,
             String(message).trim()
         );
 

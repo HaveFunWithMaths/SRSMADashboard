@@ -31,7 +31,6 @@ function DashboardContent() {
     // Feedback modal state
     const [showFeedback, setShowFeedback] = useState(false);
     const [fbParentName, setFbParentName] = useState('');
-    const [fbStudentName, setFbStudentName] = useState('');
     const [fbMessage, setFbMessage] = useState('');
     const [fbSubmitting, setFbSubmitting] = useState(false);
 
@@ -42,9 +41,6 @@ function DashboardContent() {
     }, [status, router]);
 
     const handleOpenFeedback = () => {
-        if (session?.user?.name && !fbStudentName) {
-            setFbStudentName(session.user.name);
-        }
         setShowFeedback(true);
     };
 
@@ -113,7 +109,7 @@ function DashboardContent() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     parentName: fbParentName.trim() || null,
-                    studentName: fbStudentName.trim() || null,
+                    studentName: displayedStudentName || session?.user?.name || null,
                     message: fbMessage.trim(),
                 }),
             });
@@ -324,20 +320,7 @@ function DashboardContent() {
                                 />
                             </div>
 
-                            <div style={{ marginBottom: '1rem' }}>
-                                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.4rem' }}>
-                                    Student Name
-                                </label>
-                                <input
-                                    type="text"
-                                    value={fbStudentName}
-                                    onChange={e => setFbStudentName(e.target.value)}
-                                    placeholder="Student name"
-                                    style={{ width: '100%', padding: '0.65rem 0.85rem', border: '1.5px solid #e2e8f0', borderRadius: '0.6rem', fontSize: '0.9rem', outline: 'none', fontFamily: 'Inter, sans-serif', boxSizing: 'border-box' }}
-                                    onFocus={e => (e.target.style.borderColor = '#7c3aed')}
-                                    onBlur={e => (e.target.style.borderColor = '#e2e8f0')}
-                                />
-                            </div>
+
 
                             <div style={{ marginBottom: '1.5rem' }}>
                                 <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.4rem' }}>
