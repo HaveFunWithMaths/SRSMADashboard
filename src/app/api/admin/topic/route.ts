@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { updateTopicDetails, isTeacherMapped } from '@/lib/db';
+import { updateTopicDetails, isTeacherMapped, addTeacherLog } from '@/lib/db';
 
 export async function PATCH(request: Request) {
     const session = await getServerSession(authOptions);
@@ -54,6 +54,21 @@ export async function PATCH(request: Request) {
             return NextResponse.json({ error: 'Topic not found or no changes made' }, { status: 404 });
         }
 
+        const teacherName = session.user.name || session.user.username || 'Teacher';
+        const teacherUsername = session.user.username || session.user.name || 'teacher';
+        const displayClass = className.replace(/^Class_/i, '');
+
+        await addTeacherLog({
+            teacherUsername,
+            teacherName,
+            actionType: 'EDIT_TOPIC',
+            description: `${teacherName} Updated topic details for ${oldTopicName} in Class ${displayClass} ${newSubject}`,
+            className: className.startsWith('Class_') ? className : `Class_${className}`,
+            subject: newSubject,
+            topic: newTopicName,
+            details: { oldTopicName, newTopicName, oldSubject, newSubject, totalMarks: totalMarksNum, testDate: newTestDate }
+        });
+
         return NextResponse.json({ success: true, message: 'Topic details updated successfully' });
     } catch (error) {
         console.error('Topic update error:', error);
@@ -61,3 +76,4 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: message }, { status: 500 });
     }
 }
+

@@ -183,3 +183,119 @@ export interface PivotStudentRow {
     averagePercentage: number;
     testMarks: Record<string, number | string | null>;
 }
+
+// ---------- Teachers' Log Types ----------
+
+export interface TeacherLog {
+    id: number;
+    teacher_username: string;
+    teacher_name: string;
+    action_type: string;
+    description: string;
+    class_name?: string | null;
+    subject?: string | null;
+    topic?: string | null;
+    student_name?: string | null;
+    details?: any;
+    created_at: string;
+}
+
+// ---------- Student Analytics Types ----------
+
+export interface ClassStudentAnalytics {
+    name: string;
+    rollNo: string;
+    status: string;
+    testsTaken: number;
+    totalTests: number;
+    attendancePercentage: number;
+    averagePercentage: number;
+    rank: number | null;
+    subjectAverages: Record<string, number | null>;
+}
+
+export interface ClassSubjectSummary {
+    subjectName: string;
+    testCount: number;
+    averagePercentage: number;
+    topperName: string;
+    topperPercentage: number;
+}
+
+export interface ClassRecentTest {
+    topicName: string;
+    subject: string;
+    date: string;
+    totalMarks: number;
+    classAverage: number;
+    classAveragePercentage: number;
+    topperMarks: number;
+    topperPercentage: number;
+    topperName: string;
+    presentCount: number;
+    absentCount: number;
+}
+
+export interface ClassAnalyticsSummary {
+    className: string;
+    displayName: string;
+    totalStudents: number;
+    activeStudents: number;
+    totalTests: number;
+    classAverage: number;
+    attendanceRate: number;
+    topper: { name: string; rollNo: string; averagePercentage: number } | null;
+    gradeDistribution: { distinction: number; firstClass: number; secondClass: number; needsAttention: number };
+    subjects: ClassSubjectSummary[];
+    students: ClassStudentAnalytics[];
+    recentTests: ClassRecentTest[];
+}
+
+export interface TopAchiever {
+    rank?: number;
+    name: string;
+    rollNo: string;
+    className: string;
+    displayName: string;
+    averagePercentage: number;
+    testsTaken: number;
+    totalTests: number;
+    attendancePercentage?: number;
+}
+
+export interface StudentAnalyticsResponse {
+    success: boolean;
+    teacherFilter?: string | null;
+    totalStudents: number;
+    totalClasses: number;
+    totalTests: number;
+    overallAverage: number;
+    overallAttendanceRate: number;
+    classAveragesComparison: Array<{
+        className: string;
+        displayName: string;
+        totalStudents: number;
+        totalTests: number;
+        averagePercentage: number;
+        attendanceRate: number;
+        topperName: string;
+        topperPercentage: number;
+    }>;
+    subjectAveragesComparison: Array<{
+        subjectName: string;
+        averagePercentage: number;
+        totalTests: number;
+        totalAttempts: number;
+    }>;
+    systemGradeDistribution: {
+        distinction: number;
+        firstClass: number;
+        secondClass: number;
+        needsAttention: number;
+    };
+    topAchievers: TopAchiever[];
+    studentsNeedingAttention: TopAchiever[];
+    classes: ClassAnalyticsSummary[];
+}
+
+

@@ -10,7 +10,8 @@ import {
     getMaxRollSequence,
     getRawClassValue,
     permanentDeleteStudent,
-    updateStudentDetails
+    updateStudentDetails,
+    addTeacherLog
 } from '@/lib/db';
 
 export async function GET(req: Request) {
@@ -79,6 +80,20 @@ export async function POST(req: Request) {
         // Insert into database
         await addStudent(studentName, rawClassValue, newRollNo, defaultPassword, '');
 
+        const teacherName = session.user.name || session.user.username || 'Teacher';
+        const teacherUsername = session.user.username || session.user.name || 'teacher';
+        const displayClass = className.replace(/^Class_/i, '');
+
+        await addTeacherLog({
+            teacherUsername,
+            teacherName,
+            actionType: 'ADD_STUDENT',
+            description: `${studentName} Added in Class ${displayClass}`,
+            className: className.startsWith('Class_') ? className : `Class_${className}`,
+            studentName: studentName.trim(),
+            details: { rollNo: newRollNo }
+        });
+
         return NextResponse.json({
             success: true,
             message: `Student created successfully. Roll No: ${newRollNo}. Default password: ${defaultPassword}`
@@ -103,11 +118,25 @@ export async function DELETE(req: Request) {
             return NextResponse.json({ error: 'Missing studentName or className' }, { status: 400 });
         }
 
+        const teacherName = session.user.name || session.user.username || 'Teacher';
+        const teacherUsername = session.user.username || session.user.name || 'teacher';
+        const displayClass = className.replace(/^Class_/i, '');
+
         if (permanent) {
             const found = await permanentDeleteStudent(studentName, className);
             if (!found) {
                 return NextResponse.json({ error: 'Student not found in this class' }, { status: 404 });
             }
+
+            await addTeacherLog({
+                teacherUsername,
+                teacherName,
+                actionType: 'DELETE_STUDENT',
+                description: `${teacherName} Permanently deleted ${studentName} from Class ${displayClass}`,
+                className: className.startsWith('Class_') ? className : `Class_${className}`,
+                studentName: studentName.trim()
+            });
+
             return NextResponse.json({ success: true, message: 'Student permanently deleted' });
         }
 
@@ -115,6 +144,15 @@ export async function DELETE(req: Request) {
         if (!found) {
             return NextResponse.json({ error: 'Student not found in this class' }, { status: 404 });
         }
+
+        await addTeacherLog({
+            teacherUsername,
+            teacherName,
+            actionType: 'DELETE_STUDENT',
+            description: `${teacherName} Removed ${studentName} from Class ${displayClass}`,
+            className: className.startsWith('Class_') ? className : `Class_${className}`,
+            studentName: studentName.trim()
+        });
 
         return NextResponse.json({ success: true, message: 'Student marked as deleted' });
     } catch (e) {
@@ -137,25 +175,58 @@ export async function PATCH(req: Request) {
             return NextResponse.json({ error: 'Invalid parameters' }, { status: 400 });
         }
 
+        const teacherName = session.user.name || session.user.username || 'Teacher';
+        const teacherUsername = session.user.username || session.user.name || 'teacher';
+        const displayClass = className.replace(/^Class_/i, '');
+
         if (action === 'update') {
             const found = await updateStudentDetails(studentName, newName || studentName, className, password, email);
             if (!found) {
                 return NextResponse.json({ error: 'Student not found' }, { status: 404 });
             }
+
+            await addTeacherLog({
+                teacherUsername,
+                teacherName,
+                actionType: 'EDIT_STUDENT',
+                description: `${teacherName} Updated details for ${studentName} in Class ${displayClass}`,
+                className: className.startsWith('Class_') ? className : `Class_${className}`,
+                studentName: (newName || studentName).trim()
+            });
+
             return NextResponse.json({ success: true, message: 'Student updated successfully' });
         } else if (action === 'rename') {
-            // Legacy rename fallback just in case
             if (!newName) return NextResponse.json({ error: 'Missing new name' }, { status: 400 });
             const found = await updateStudentDetails(studentName, newName, className);
             if (!found) {
                 return NextResponse.json({ error: 'Student not found' }, { status: 404 });
             }
+
+            await addTeacherLog({
+                teacherUsername,
+                teacherName,
+                actionType: 'EDIT_STUDENT',
+                description: `${teacherName} Renamed student ${studentName} to ${newName} in Class ${displayClass}`,
+                className: className.startsWith('Class_') ? className : `Class_${className}`,
+                studentName: newName.trim()
+            });
+
             return NextResponse.json({ success: true, message: 'Student renamed successfully' });
         } else if (action === 'restore') {
             const found = await restoreStudent(studentName, className);
             if (!found) {
                 return NextResponse.json({ error: 'Student not found' }, { status: 404 });
             }
+
+            await addTeacherLog({
+                teacherUsername,
+                teacherName,
+                actionType: 'RESTORE_STUDENT',
+                description: `${teacherName} Restored ${studentName} in Class ${displayClass}`,
+                className: className.startsWith('Class_') ? className : `Class_${className}`,
+                studentName: studentName.trim()
+            });
+
             return NextResponse.json({ success: true, message: 'Student restored successfully' });
         } else {
              return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
@@ -165,3 +236,4 @@ export async function PATCH(req: Request) {
         return NextResponse.json({ error: 'Failed to process request' }, { status: 500 });
     }
 }
+

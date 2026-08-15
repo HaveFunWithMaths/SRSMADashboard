@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
-import { savePerformanceData, addNotification, isTeacherMapped, getStudentRollNo } from '@/lib/db';
+import { savePerformanceData, addNotification, isTeacherMapped, getStudentRollNo, addTeacherLog } from '@/lib/db';
 
 export async function POST(request: Request) {
     const session = await getServerSession(authOptions);
@@ -54,6 +54,21 @@ export async function POST(request: Request) {
             }
         }
 
+        const teacherName = session.user.name || session.user.username || 'Teacher';
+        const teacherUsername = session.user.username || session.user.name || 'teacher';
+        const displayClass = className.replace(/^Class_/i, '');
+
+        await addTeacherLog({
+            teacherUsername,
+            teacherName,
+            actionType: 'ADD_MARKS',
+            description: `${teacherName} Added Marks for ${topicName} for Class ${displayClass} ${subject}`,
+            className: className.startsWith('Class_') ? className : `Class_${className}`,
+            subject,
+            topic: topicName,
+            details: { totalMarks, studentCount: students.length, date }
+        });
+
         return NextResponse.json({ success: true, message: 'Marks uploaded successfully to Database' });
 
     } catch (error: any) {
@@ -61,3 +76,4 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
     }
 }
+

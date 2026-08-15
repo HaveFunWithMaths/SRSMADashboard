@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { updatePerformanceEntry, addNotification, isTeacherMapped, getStudentRollNo } from '@/lib/db';
+import { updatePerformanceEntry, addNotification, isTeacherMapped, getStudentRollNo, addTeacherLog } from '@/lib/db';
 
 export async function PATCH(request: Request) {
     const session = await getServerSession(authOptions);
@@ -13,6 +13,8 @@ export async function PATCH(request: Request) {
     try {
         const body = await request.json();
         const isRegularTeacher = session.user.role === 'teacher' && session.user.name?.toLowerCase() !== 'srsma';
+        const teacherName = session.user.name || session.user.username || 'Teacher';
+        const teacherUsername = session.user.username || session.user.name || 'teacher';
 
         // Support bulk updates (multiple students, single topic)
         if (body.isBulk && Array.isArray(body.updates)) {
@@ -58,6 +60,19 @@ export async function PATCH(request: Request) {
                     }
                 }
             }
+
+            const displayClass = className.replace(/^Class_/i, '');
+            await addTeacherLog({
+                teacherUsername,
+                teacherName,
+                actionType: 'ADD_MARKS',
+                description: `${teacherName} Added Marks for ${topicName} for Class ${displayClass} ${subject}`,
+                className: className.startsWith('Class_') ? className : `Class_${className}`,
+                subject,
+                topic: topicName,
+                details: { updateCount: updates.length }
+            });
+
             return NextResponse.json({ success: true, message: 'All performance entries updated successfully' });
         }
 
@@ -105,6 +120,19 @@ export async function PATCH(request: Request) {
                     }
                 }
             }
+
+            const displayClass = className.replace(/^Class_/i, '');
+            await addTeacherLog({
+                teacherUsername,
+                teacherName,
+                actionType: 'ADD_MARKS',
+                description: `${teacherName} Added Marks for Class ${displayClass} ${subject} for ${studentName}`,
+                className: className.startsWith('Class_') ? className : `Class_${className}`,
+                subject,
+                studentName,
+                details: { updateCount: updates.length }
+            });
+
             return NextResponse.json({ success: true, message: 'All student performance entries updated successfully' });
         }
 
@@ -159,6 +187,19 @@ export async function PATCH(request: Request) {
             }
         }
 
+        const displayClass = className.replace(/^Class_/i, '');
+        await addTeacherLog({
+            teacherUsername,
+            teacherName,
+            actionType: 'ADD_MARKS',
+            description: `${teacherName} Added Marks for ${topicName} for Class ${displayClass} ${subject}`,
+            className: className.startsWith('Class_') ? className : `Class_${className}`,
+            subject,
+            topic: topicName,
+            studentName,
+            details: { marks: marksValue }
+        });
+
         return NextResponse.json({ success: true, message: 'Performance updated successfully' });
     } catch (error) {
         console.error('Performance update error:', error);
@@ -166,3 +207,4 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: message }, { status: 500 });
     }
 }
+

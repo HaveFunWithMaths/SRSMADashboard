@@ -106,6 +106,23 @@ export async function initializeDatabase(): Promise<void> {
         )
     `;
 
+    await sql`
+        CREATE TABLE IF NOT EXISTS teacher_logs (
+            id SERIAL PRIMARY KEY,
+            teacher_username VARCHAR(255) NOT NULL,
+            teacher_name VARCHAR(255) NOT NULL,
+            action_type VARCHAR(50) NOT NULL,
+            description TEXT NOT NULL,
+            class_name VARCHAR(50),
+            subject VARCHAR(100),
+            topic VARCHAR(255),
+            student_name VARCHAR(255),
+            details JSONB,
+            created_at TIMESTAMP DEFAULT (timezone('Asia/Kolkata', NOW()))
+        )
+    `;
+
+
     // Migrate any legacy 'Total' subject entries to 'Combined'
     await sql`
         UPDATE performance_marks
@@ -137,6 +154,12 @@ export async function initializeDatabase(): Promise<void> {
         }
     } catch (e) {
         console.error('Error migrating user_login_logs default time:', e);
+    }
+
+    try {
+        await cleanupClassTestData();
+    } catch (e) {
+        console.error('Error cleaning up dummy class test data:', e);
     }
 }
 // ---------- Performance Queries ----------
@@ -425,9 +448,23 @@ export async function getRawClassValue(folderClassName: string): Promise<string>
 export async function getAllClasses(): Promise<string[]> {
     const sql = getSQL();
     const rows = await sql`
-        SELECT DISTINCT class FROM users WHERE class IS NOT NULL
+        SELECT DISTINCT class FROM users 
+        WHERE class IS NOT NULL 
+          AND LOWER(TRIM(class)) NOT IN ('test', 'class_test', 'class test')
     `;
     return rows.map(r => `Class_${String(r.class).trim()}`);
+}
+
+/** Clean up any dummy test class records */
+export async function cleanupClassTestData(): Promise<void> {
+    const sql = getSQL();
+    try {
+        await sql`DELETE FROM users WHERE LOWER(TRIM(class)) IN ('test', 'class_test', 'class test')`;
+        await sql`DELETE FROM performance_marks WHERE LOWER(TRIM(class_name)) IN ('test', 'class_test', 'class test')`;
+        await sql`DELETE FROM teacher_mappings WHERE LOWER(TRIM(class_name)) IN ('test', 'class_test', 'class test')`;
+    } catch (err) {
+        console.error('cleanupClassTestData error:', err);
+    }
 }
 
 // ---------- Notifications ----------
@@ -1086,3 +1123,228 @@ export async function getStudentRollNo(studentName: string, folderClassName: str
     `;
     return rows.length > 0 ? rows[0].username : null;
 }
+
+// ---------- Teacher Activity Logs ----------
+
+export interface AddTeacherLogParams {
+    teacherUsername: string;
+    teacherName: string;
+    actionType: string;
+    description: string;
+    className?: string | null;
+    subject?: string | null;
+    topic?: string | null;
+    studentName?: string | null;
+    details?: any;
+}
+
+export async function addTeacherLog(logData: AddTeacherLogParams): Promise<void> {
+    const sql = getSQL();
+    const detailsJson = logData.details ? JSON.stringify(logData.details) : null;
+    try {
+        await sql`
+            INSERT INTO teacher_logs (
+                teacher_username, teacher_name, action_type, description,
+                class_name, subject, topic, student_name, details
+            )
+            VALUES (
+                ${logData.teacherUsername.trim()},
+                ${logData.teacherName.trim()},
+                ${logData.actionType.trim()},
+                ${logData.description.trim()},
+                ${logData.className ? logData.className.trim() : null},
+                ${logData.subject ? logData.subject.trim() : null},
+                ${logData.topic ? logData.topic.trim() : null},
+                ${logData.studentName ? logData.studentName.trim() : null},
+                ${detailsJson}
+            )
+        `;
+    } catch (e: any) {
+        if (e.message && e.message.includes('relation "teacher_logs" does not exist')) {
+            await initializeDatabase();
+            await sql`
+                INSERT INTO teacher_logs (
+                    teacher_username, teacher_name, action_type, description,
+                    class_name, subject, topic, student_name, details
+                )
+                VALUES (
+                    ${logData.teacherUsername.trim()},
+                    ${logData.teacherName.trim()},
+                    ${logData.actionType.trim()},
+                    ${logData.description.trim()},
+                    ${logData.className ? logData.className.trim() : null},
+                    ${logData.subject ? logData.subject.trim() : null},
+                    ${logData.topic ? logData.topic.trim() : null},
+                    ${logData.studentName ? logData.studentName.trim() : null},
+                    ${detailsJson}
+                )
+            `;
+        } else {
+            console.error('Error adding teacher log:', e);
+        }
+    }
+}
+
+export async function getTeacherLogs(options?: {
+    teacher?: string;
+    actionType?: string;
+    className?: string;
+    search?: string;
+    fromDate?: string;
+    toDate?: string;
+    days?: number;
+    limit?: number;
+    offset?: number;
+}): Promise<{
+    logs: any[];
+    total: number;
+    todayCount: number;
+    teacherStats: { name: string; count: number }[];
+    availableTeachers: string[];
+    availableClasses: string[];
+    availableActions: string[];
+}> {
+    const sql = getSQL();
+    try {
+        const teacher = options?.teacher?.trim() || '';
+        const actionType = options?.actionType?.trim() || '';
+        const className = options?.className?.trim() || '';
+        const search = options?.search?.trim().toLowerCase() || '';
+        const fromDate = options?.fromDate || '';
+        const toDate = options?.toDate || '';
+        const days = options?.days;
+        const limit = options?.limit || 100;
+        const offset = options?.offset || 0;
+
+        const useDays = !!(days && days > 0);
+        const useRange = !!(fromDate && toDate);
+
+        const rows = await sql`
+            SELECT id, teacher_username, teacher_name, action_type, description,
+                   class_name, subject, topic, student_name, details,
+                   (created_at AT TIME ZONE 'Asia/Kolkata') as created_at
+            FROM teacher_logs
+            WHERE (
+                ${teacher} = '' OR 
+                LOWER(teacher_username) = LOWER(${teacher}) OR 
+                LOWER(teacher_name) = LOWER(${teacher})
+            )
+            AND (
+                ${actionType} = '' OR 
+                LOWER(action_type) = LOWER(${actionType})
+            )
+            AND (
+                ${className} = '' OR 
+                LOWER(class_name) = LOWER(${className}) OR 
+                LOWER(class_name) = LOWER(${'Class_' + className}) OR
+                LOWER(REPLACE(class_name, 'Class_', '')) = LOWER(${className})
+            )
+            AND (
+                ${search} = '' OR
+                LOWER(description) LIKE ${'%' + search + '%'} OR
+                LOWER(teacher_name) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(student_name, '')) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(topic, '')) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(class_name, '')) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(subject, '')) LIKE ${'%' + search + '%'}
+            )
+            AND (
+                (${useRange}::boolean = false AND ${useDays}::boolean = false) OR
+                (${useRange}::boolean = true AND created_at >= ${fromDate || null}::TIMESTAMP AND created_at < ${toDate || null}::TIMESTAMP + INTERVAL '1 day') OR
+                (${useDays}::boolean = true AND created_at >= timezone('Asia/Kolkata', NOW()) - (${days || 0} || ' days')::INTERVAL)
+            )
+            ORDER BY created_at DESC
+            LIMIT ${limit} OFFSET ${offset}
+        `;
+
+        const countRes = await sql`
+            SELECT COUNT(*) as total
+            FROM teacher_logs
+            WHERE (
+                ${teacher} = '' OR 
+                LOWER(teacher_username) = LOWER(${teacher}) OR 
+                LOWER(teacher_name) = LOWER(${teacher})
+            )
+            AND (
+                ${actionType} = '' OR 
+                LOWER(action_type) = LOWER(${actionType})
+            )
+            AND (
+                ${className} = '' OR 
+                LOWER(class_name) = LOWER(${className}) OR 
+                LOWER(class_name) = LOWER(${'Class_' + className}) OR
+                LOWER(REPLACE(class_name, 'Class_', '')) = LOWER(${className})
+            )
+            AND (
+                ${search} = '' OR
+                LOWER(description) LIKE ${'%' + search + '%'} OR
+                LOWER(teacher_name) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(student_name, '')) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(topic, '')) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(class_name, '')) LIKE ${'%' + search + '%'} OR
+                LOWER(COALESCE(subject, '')) LIKE ${'%' + search + '%'}
+            )
+            AND (
+                (${useRange}::boolean = false AND ${useDays}::boolean = false) OR
+                (${useRange}::boolean = true AND created_at >= ${fromDate || null}::TIMESTAMP AND created_at < ${toDate || null}::TIMESTAMP + INTERVAL '1 day') OR
+                (${useDays}::boolean = true AND created_at >= timezone('Asia/Kolkata', NOW()) - (${days || 0} || ' days')::INTERVAL)
+            )
+        `;
+        const total = Number(countRes[0]?.total || 0);
+
+        const todayRes = await sql`
+            SELECT COUNT(*) as today_count
+            FROM teacher_logs
+            WHERE DATE(created_at AT TIME ZONE 'Asia/Kolkata') = DATE(timezone('Asia/Kolkata', NOW()))
+        `;
+        const todayCount = Number(todayRes[0]?.today_count || 0);
+
+        const teacherStatsRes = await sql`
+            SELECT teacher_name, COUNT(*) as count
+            FROM teacher_logs
+            GROUP BY teacher_name
+            ORDER BY count DESC
+            LIMIT 10
+        `;
+        const teacherStats = teacherStatsRes.map(r => ({ name: String(r.teacher_name), count: Number(r.count) }));
+
+        const teachersRes = await sql`SELECT DISTINCT teacher_name FROM teacher_logs WHERE teacher_name IS NOT NULL ORDER BY teacher_name`;
+        const classesRes = await sql`SELECT DISTINCT class_name FROM teacher_logs WHERE class_name IS NOT NULL ORDER BY class_name`;
+        const actionsRes = await sql`SELECT DISTINCT action_type FROM teacher_logs WHERE action_type IS NOT NULL ORDER BY action_type`;
+
+        return {
+            logs: rows,
+            total,
+            todayCount,
+            teacherStats,
+            availableTeachers: teachersRes.map(r => String(r.teacher_name)),
+            availableClasses: classesRes.map(r => String(r.class_name)),
+            availableActions: actionsRes.map(r => String(r.action_type))
+        };
+    } catch (e: any) {
+        if (e.message && e.message.includes('relation "teacher_logs" does not exist')) {
+            await initializeDatabase();
+            return {
+                logs: [],
+                total: 0,
+                todayCount: 0,
+                teacherStats: [],
+                availableTeachers: [],
+                availableClasses: [],
+                availableActions: []
+            };
+        }
+        throw e;
+    }
+}
+
+export async function deleteTeacherLog(id: number): Promise<boolean> {
+    const sql = getSQL();
+    const result = await sql`
+        DELETE FROM teacher_logs
+        WHERE id = ${id}
+        RETURNING id
+    `;
+    return result.length > 0;
+}
+

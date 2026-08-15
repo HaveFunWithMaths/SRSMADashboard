@@ -5,14 +5,21 @@ import { useCallback, useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import StudentDashboardView from '@/components/StudentDashboardView';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, BarChart, Bar } from 'recharts';
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, BarChart, Bar, Cell } from 'recharts';
 import { toast } from 'react-hot-toast';
 import { COLORS } from '@/lib/designTokens';
-import { BookOpen, TrendingUp, Users, Edit2, Download, UploadCloud, FileSpreadsheet, ChevronUp, ChevronDown } from 'lucide-react';
+import {
+    BookOpen, TrendingUp, Users, Edit2, Download, UploadCloud, FileSpreadsheet,
+    ChevronUp, ChevronDown, Filter, Search, Award, Trophy, AlertTriangle,
+    CheckCircle2, ArrowLeft, RefreshCw, GraduationCap
+} from 'lucide-react';
 import * as xlsx from 'xlsx';
 import FullScreenChart from '@/components/FullScreenChart';
 import { sortSubjects } from '@/lib/subjectUtils';
-import type { TeacherUser, TeacherMapping, TeacherPermission, UploadStudent, BatchTopic, PivotStudentRow } from '@/lib/types';
+import type {
+    TeacherUser, TeacherMapping, TeacherPermission, UploadStudent, BatchTopic,
+    PivotStudentRow, StudentAnalyticsResponse, ClassAnalyticsSummary, ClassStudentAnalytics
+} from '@/lib/types';
 
 const SUBJECT_COLORS = COLORS.subjects;
 
@@ -32,7 +39,7 @@ export default function TeacherDashboard() {
     const [topicDetails, setTopicDetails] = useState<BatchTopic | null>(null);
     const [students, setStudents] = useState<TeacherUser[]>([]);
     const [selectedStudent, setSelectedStudent] = useState('');
-    const [activeTab, setActiveTab] = useState<'analysis' | 'students' | 'manage' | 'upload' | 'analytics' | 'manage-teachers'>('analysis');
+    const [activeTab, setActiveTab] = useState<'analysis' | 'studentAnalytics' | 'students' | 'manage' | 'upload' | 'analytics' | 'manage-teachers'>('analysis');
     const [viewMode, setViewMode] = useState<'table' | 'graph'>('graph');
     const [showPerformanceMatrix, setShowPerformanceMatrix] = useState(true);
 
@@ -97,6 +104,167 @@ export default function TeacherDashboard() {
     const [selectedTeacherSubjectsMulti, setSelectedTeacherSubjectsMulti] = useState<Record<string, string[]>>({});
     const [mappingToDelete, setMappingToDelete] = useState<{ teacherUsername: string; className: string; subject: string } | null>(null);
     const [teacherPermissions, setTeacherPermissions] = useState<TeacherPermission[]>([]);
+
+    // ── STUDENT ANALYTICS TAB STATE ──
+    const [studentAnalytics, setStudentAnalytics] = useState<StudentAnalyticsResponse | null>(null);
+    const [studentAnalyticsLoading, setStudentAnalyticsLoading] = useState(false);
+    const [selectedTeacherFilter, setSelectedTeacherFilter] = useState<string>('');
+    const [selectedClassFilter, setSelectedClassFilter] = useState<string>('');
+    const [studentSearchFilter, setStudentSearchFilter] = useState('');
+    const [activeChartMetric, setActiveChartMetric] = useState<'average' | 'attendance' | 'tests'>('average');
+    const [rankSortField, setRankSortField] = useState<'rank' | 'name' | 'averagePercentage' | 'testsTaken' | 'attendancePercentage'>('rank');
+    const [rankSortDirection, setRankSortDirection] = useState<'asc' | 'desc'>('asc');
+    const [selectedPerformanceStudent, setSelectedPerformanceStudent] = useState<{ name: string; rollNo?: string; className?: string } | null>(null);
+
+    const fetchStudentAnalytics = useCallback(async (teacherParam?: string) => {
+        setStudentAnalyticsLoading(true);
+        try {
+            const t = teacherParam !== undefined ? teacherParam : selectedTeacherFilter;
+            const url = t ? `/api/admin/student-analytics?teacher=${encodeURIComponent(t)}` : '/api/admin/student-analytics';
+            const res = await fetch(url);
+            if (!res.ok) {
+                toast.error('Failed to load student analytics');
+                return;
+            }
+            const data = await res.json();
+            setStudentAnalytics(data);
+        } catch (err) {
+            console.error('Error fetching student analytics:', err);
+            toast.error('Network error loading student analytics');
+        } finally {
+            setStudentAnalyticsLoading(false);
+        }
+    }, [selectedTeacherFilter]);
+
+    useEffect(() => {
+        if (activeTab === 'studentAnalytics') {
+            fetchStudentAnalytics();
+        }
+    }, [activeTab, fetchStudentAnalytics]);
+
+    const currentSelectedClassData = useMemo(() => {
+        if (!studentAnalytics || !selectedClassFilter) return null;
+        return studentAnalytics.classes.find(c => c.className === selectedClassFilter) || null;
+    }, [studentAnalytics, selectedClassFilter]);
+
+    const sortedClassStudents = useMemo(() => {
+        if (!currentSelectedClassData) return [];
+        let list = [...currentSelectedClassData.students];
+
+        if (studentSearchFilter.trim()) {
+            const q = studentSearchFilter.toLowerCase().trim();
+            list = list.filter(s =>
+                s.name.toLowerCase().includes(q) ||
+                (s.rollNo && s.rollNo.toLowerCase().includes(q))
+            );
+        }
+
+        list.sort((a, b) => {
+            let valA: any = a[rankSortField as keyof ClassStudentAnalytics];
+            let valB: any = b[rankSortField as keyof ClassStudentAnalytics];
+
+            if (valA === null || valA === undefined) valA = rankSortDirection === 'asc' ? 999999 : -999999;
+            if (valB === null || valB === undefined) valB = rankSortDirection === 'asc' ? 999999 : -999999;
+
+            if (typeof valA === 'string') {
+                return rankSortDirection === 'asc'
+                    ? valA.localeCompare(valB)
+                    : valB.localeCompare(valA);
+            }
+            return rankSortDirection === 'asc' ? valA - valB : valB - valA;
+        });
+
+        return list;
+    }, [currentSelectedClassData, studentSearchFilter, rankSortField, rankSortDirection]);
+
+    const handleRankSort = (field: typeof rankSortField) => {
+        if (rankSortField === field) {
+            setRankSortDirection(d => d === 'asc' ? 'desc' : 'asc');
+        } else {
+            setRankSortField(field);
+            setRankSortDirection(field === 'name' ? 'asc' : 'desc');
+        }
+    };
+
+    const getRankSortIcon = (field: typeof rankSortField) => {
+        if (rankSortField !== field) return '↕';
+        return rankSortDirection === 'asc' ? '▲' : '▼';
+    };
+
+    const handleExportStudentAnalyticsExcel = () => {
+        if (!studentAnalytics) {
+            toast.error('No analytics data to export');
+            return;
+        }
+
+        const wb = xlsx.utils.book_new();
+
+        const overviewRows: any[] = [
+            ['INSTITUTE / TEACHER STUDENT PERFORMANCE SUMMARY'],
+            ['Generated On', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })],
+            [''],
+            ['METRIC', 'VALUE'],
+            ['Total Active Students', studentAnalytics.totalStudents],
+            ['Total Assigned Classes', studentAnalytics.totalClasses],
+            ['Total Tests Conducted', studentAnalytics.totalTests],
+            ['Overall Academic Average (%)', `${studentAnalytics.overallAverage}%`],
+            ['Overall Attendance Rate (%)', `${studentAnalytics.overallAttendanceRate}%`],
+            [''],
+            ['GRADE TIER BREAKDOWN', 'STUDENTS COUNT'],
+            ['Distinction (>= 80%)', studentAnalytics.systemGradeDistribution.distinction],
+            ['First Class (60 - 79%)', studentAnalytics.systemGradeDistribution.firstClass],
+            ['Second Class (40 - 59%)', studentAnalytics.systemGradeDistribution.secondClass],
+            ['Needs Support (< 40%)', studentAnalytics.systemGradeDistribution.needsAttention],
+            [''],
+            ['TOP 3 ACHIEVERS'],
+            ['Rank', 'Student Name', 'Roll No', 'Class', 'Average (%)', 'Tests Taken'],
+            ...studentAnalytics.topAchievers.map(t => [t.rank, t.name, t.rollNo || '—', t.displayName, `${t.averagePercentage}%`, t.testsTaken]),
+            [''],
+            ['CLASSES SUMMARY'],
+            ['Class Name', 'Total Students', 'Active Students', 'Total Tests', 'Class Average (%)', 'Attendance Rate (%)', 'Class Topper', 'Topper Avg (%)', 'Distinction (>=80%)', 'First Class (60-79%)', 'Second Class (40-59%)', 'Needs Attention (<40%)'],
+            ...studentAnalytics.classes.map(c => [
+                c.displayName,
+                c.totalStudents,
+                c.activeStudents,
+                c.totalTests,
+                `${c.classAverage}%`,
+                `${c.attendanceRate}%`,
+                c.topper?.name || '—',
+                c.topper ? `${c.topper.averagePercentage}%` : '—',
+                c.gradeDistribution.distinction,
+                c.gradeDistribution.firstClass,
+                c.gradeDistribution.secondClass,
+                c.gradeDistribution.needsAttention
+            ])
+        ];
+        const wsOverview = xlsx.utils.aoa_to_sheet(overviewRows);
+        xlsx.utils.book_append_sheet(wb, wsOverview, 'Summary Overview');
+
+        const allStudentsRows: any[] = [
+            ['Class', 'Rank', 'Student Name', 'Roll No', 'Status', 'Tests Taken', 'Total Tests', 'Attendance (%)', 'Overall Average (%)']
+        ];
+        studentAnalytics.classes.forEach(cls => {
+            cls.students.forEach(st => {
+                allStudentsRows.push([
+                    cls.displayName,
+                    st.rank || '—',
+                    st.name,
+                    st.rollNo || '—',
+                    st.status,
+                    st.testsTaken,
+                    st.totalTests,
+                    `${st.attendancePercentage}%`,
+                    `${st.averagePercentage}%`
+                ]);
+            });
+        });
+        const wsAllStudents = xlsx.utils.aoa_to_sheet(allStudentsRows);
+        xlsx.utils.book_append_sheet(wb, wsAllStudents, 'Students Leaderboard');
+
+        const teacherPrefix = selectedTeacherFilter ? `Teacher_${selectedTeacherFilter.replace(/\s+/g, '_')}_` : '';
+        xlsx.writeFile(wb, `${teacherPrefix}Student_Analytics_Report_${new Date().toISOString().split('T')[0]}.xlsx`);
+        toast.success('Analytics Excel workbook exported successfully!');
+    };
 
     const handleSaveTopicDetails = async () => {
         if (!selectedClass || !selectedSubject || !selectedTopic || !topicDetails) return;
@@ -1008,7 +1176,8 @@ export default function TeacherDashboard() {
                 {/* Tabs */}
                 <div className="tabs">
                     <button onClick={() => setActiveTab('analysis')} className={`tab-btn ${activeTab === 'analysis' ? 'active' : ''}`}>📈 Subject Analysis</button>
-                    <button onClick={() => setActiveTab('students')} className={`tab-btn ${activeTab === 'students' ? 'active' : ''}`}>🎓 Student Dashboard</button>
+                    <button onClick={() => setActiveTab('studentAnalytics')} className={`tab-btn ${activeTab === 'studentAnalytics' ? 'active' : ''}`}>🎓 Student Analytics</button>
+                    <button onClick={() => setActiveTab('students')} className={`tab-btn ${activeTab === 'students' ? 'active' : ''}`}>👤 Student Dashboard</button>
                     {!isRegularTeacher && (
                         <button onClick={() => setActiveTab('manage')} className={`tab-btn ${activeTab === 'manage' ? 'active' : ''}`}>👥 Class Manager</button>
                     )}
@@ -1019,7 +1188,7 @@ export default function TeacherDashboard() {
                 </div>
 
                 {/* Controls */}
-                {activeTab !== 'manage-teachers' && (
+                {activeTab !== 'manage-teachers' && activeTab !== 'studentAnalytics' && (
                     <div className="card" style={{ marginBottom: '1.5rem' }}>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1.5rem', alignItems: 'start' }}>
 
@@ -1625,6 +1794,1031 @@ export default function TeacherDashboard() {
                             <div style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8', border: '2px dashed #f1f5f9', borderRadius: '0.5rem', marginTop: '1rem' }}>
                                 <p>Select a student to view their detailed performance report.</p>
                             </div>
+                        )}
+                    </div>
+                )}
+
+                {/* ── STUDENT ANALYTICS VIEW ── */}
+                {activeTab === 'studentAnalytics' && (
+                    <div style={{ marginBottom: '1.5rem' }}>
+                        {/* Control Bar: Teacher Filter, Class Filter, Search, Export, Refresh */}
+                        <div className="card" style={{ padding: '1rem 1.5rem', marginBottom: '1.5rem', display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', flex: 1 }}>
+                                {/* Teacher Filter (for Admin / Master teacher) */}
+                                {!isRegularTeacher && (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                        <label style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                            👨‍🏫 Teacher:
+                                        </label>
+                                        <select
+                                            value={selectedTeacherFilter}
+                                            onChange={e => {
+                                                const t = e.target.value;
+                                                setSelectedTeacherFilter(t);
+                                                setSelectedClassFilter('');
+                                                fetchStudentAnalytics(t);
+                                            }}
+                                            style={{
+                                                fontSize: '0.85rem',
+                                                border: '1px solid #e2e8f0',
+                                                borderRadius: '0.4rem',
+                                                padding: '0.45rem 0.75rem',
+                                                outline: 'none',
+                                                cursor: 'pointer',
+                                                color: '#1e293b',
+                                                fontWeight: 600,
+                                                backgroundColor: selectedTeacherFilter ? '#f5f3ff' : '#f8fafc'
+                                            }}
+                                        >
+                                            <option value="">All Institute ({teachersList.length} Teachers)</option>
+                                            {teachersList.map(t => (
+                                                <option key={t.id} value={t.name}>{t.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+
+                                {/* Class Filter */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <label style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                        <Filter size={15} color="#7c3aed" /> Class:
+                                    </label>
+                                    <select
+                                        value={selectedClassFilter}
+                                        onChange={e => {
+                                            setSelectedClassFilter(e.target.value);
+                                            setStudentSearchFilter('');
+                                        }}
+                                        style={{
+                                            fontSize: '0.85rem',
+                                            border: '1px solid #e2e8f0',
+                                            borderRadius: '0.4rem',
+                                            padding: '0.45rem 0.75rem',
+                                            outline: 'none',
+                                            cursor: 'pointer',
+                                            color: '#1e293b',
+                                            fontWeight: 600,
+                                            backgroundColor: '#f8fafc'
+                                        }}
+                                    >
+                                        <option value="">All Assigned Classes ({studentAnalytics?.classes?.length || 0})</option>
+                                        {studentAnalytics?.classes?.map(c => (
+                                            <option key={c.className} value={c.className}>
+                                                {c.displayName} ({c.activeStudents} students)
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                {/* Student Search */}
+                                <div style={{ minWidth: '220px', flex: 1, maxWidth: '360px' }}>
+                                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                        <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '0.75rem' }} />
+                                        <input
+                                            type="text"
+                                            value={studentSearchFilter}
+                                            onChange={e => setStudentSearchFilter(e.target.value)}
+                                            placeholder="Search student by name or roll..."
+                                            style={{
+                                                width: '100%',
+                                                fontSize: '0.85rem',
+                                                border: '1px solid #e2e8f0',
+                                                borderRadius: '0.4rem',
+                                                padding: '0.45rem 0.75rem 0.45rem 2.2rem',
+                                                outline: 'none',
+                                                color: '#1e293b',
+                                                backgroundColor: '#fff'
+                                            }}
+                                        />
+                                        {studentSearchFilter && (
+                                            <button
+                                                onClick={() => setStudentSearchFilter('')}
+                                                style={{ position: 'absolute', right: '0.5rem', background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: '0.8rem' }}
+                                            >
+                                                ✕
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Action Buttons */}
+                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+                                <button
+                                    onClick={handleExportStudentAnalyticsExcel}
+                                    disabled={studentAnalyticsLoading || !studentAnalytics}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.4rem',
+                                        padding: '0.45rem 1rem',
+                                        backgroundColor: '#10b981',
+                                        color: '#fff',
+                                        border: 'none',
+                                        borderRadius: '0.4rem',
+                                        fontSize: '0.85rem',
+                                        fontWeight: 600,
+                                        cursor: (studentAnalyticsLoading || !studentAnalytics) ? 'not-allowed' : 'pointer',
+                                        transition: 'background 0.2s',
+                                        boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
+                                    }}
+                                >
+                                    <Download size={15} /> Export Summary (Excel)
+                                </button>
+                                <button
+                                    onClick={() => fetchStudentAnalytics()}
+                                    disabled={studentAnalyticsLoading}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.4rem',
+                                        padding: '0.45rem 0.9rem',
+                                        backgroundColor: '#f1f5f9',
+                                        color: '#334155',
+                                        border: '1px solid #cbd5e1',
+                                        borderRadius: '0.4rem',
+                                        fontSize: '0.85rem',
+                                        fontWeight: 600,
+                                        cursor: studentAnalyticsLoading ? 'not-allowed' : 'pointer',
+                                        transition: 'all 0.2s'
+                                    }}
+                                >
+                                    <RefreshCw size={14} className={studentAnalyticsLoading ? 'animate-spin' : ''} /> Refresh
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Active Teacher Filter Banner */}
+                        {selectedTeacherFilter && (
+                            <div style={{
+                                backgroundColor: '#f5f3ff',
+                                border: '1px solid #ddd6fe',
+                                padding: '0.75rem 1.25rem',
+                                borderRadius: '0.6rem',
+                                marginBottom: '1.5rem',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '0.5rem'
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <span style={{ fontSize: '1.1rem' }}>👨‍🏫</span>
+                                    <span style={{ fontSize: '0.9rem', color: '#5b21b6', fontWeight: 600 }}>
+                                        Showing Student Analytics for Teacher: <strong style={{ color: '#7c3aed', textDecoration: 'underline' }}>{selectedTeacherFilter}</strong>
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSelectedTeacherFilter('');
+                                        setSelectedClassFilter('');
+                                        fetchStudentAnalytics('');
+                                    }}
+                                    style={{
+                                        backgroundColor: '#fff',
+                                        border: '1px solid #c4b5fd',
+                                        color: '#6d28d9',
+                                        padding: '0.3rem 0.75rem',
+                                        borderRadius: '0.4rem',
+                                        fontSize: '0.8rem',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
+                                    }}
+                                >
+                                    ✕ Clear Filter / View All Institute
+                                </button>
+                            </div>
+                        )}
+
+                        {studentAnalyticsLoading ? (
+                            <div className="card" style={{ textAlign: 'center', padding: '3.5rem', color: '#94a3b8' }}>
+                                <p style={{ fontSize: '1rem', fontWeight: 600, color: '#475569', margin: '0 0 0.25rem' }}>Loading Student Analytics...</p>
+                                <p style={{ fontSize: '0.85rem', margin: 0 }}>Aggregating summary data for your assigned classes and subjects.</p>
+                            </div>
+                        ) : !studentAnalytics || studentAnalytics.classes.length === 0 ? (
+                            <div className="card" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
+                                <p style={{ fontSize: '1rem', fontWeight: 600, color: '#475569' }}>No Student Analytics Found</p>
+                                <p style={{ fontSize: '0.85rem', margin: 0 }}>No classes or subjects have been assigned to your account, or no test records exist yet.</p>
+                            </div>
+                        ) : (
+                            <>
+                                {/* ── Global KPI Cards ── */}
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+                                    <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #1a365d' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                                            <p style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 500, margin: 0 }}>Total Active Students</p>
+                                            <Users size={18} color="#1a365d" />
+                                        </div>
+                                        <p style={{ fontSize: '2rem', fontWeight: 700, color: '#1a365d', margin: 0 }}>
+                                            {studentAnalytics.totalStudents}
+                                        </p>
+                                    </div>
+                                    <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #7c3aed' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                                            <p style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 500, margin: 0 }}>Assigned Classes</p>
+                                            <GraduationCap size={18} color="#7c3aed" />
+                                        </div>
+                                        <p style={{ fontSize: '2rem', fontWeight: 700, color: '#7c3aed', margin: 0 }}>
+                                            {studentAnalytics.totalClasses}
+                                        </p>
+                                    </div>
+                                    <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #0284c7' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                                            <p style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 500, margin: 0 }}>Total Tests Conducted</p>
+                                            <BookOpen size={18} color="#0284c7" />
+                                        </div>
+                                        <p style={{ fontSize: '2rem', fontWeight: 700, color: '#0284c7', margin: 0 }}>
+                                            {studentAnalytics.totalTests}
+                                        </p>
+                                    </div>
+                                    <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #10b981' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                                            <p style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 500, margin: 0 }}>Overall Academic Avg</p>
+                                            <TrendingUp size={18} color="#10b981" />
+                                        </div>
+                                        <p style={{ fontSize: '2rem', fontWeight: 700, color: '#10b981', margin: 0 }}>
+                                            {studentAnalytics.overallAverage}%
+                                        </p>
+                                    </div>
+                                    <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #f59e0b' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                                            <p style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 500, margin: 0 }}>Overall Attendance Rate</p>
+                                            <Award size={18} color="#f59e0b" />
+                                        </div>
+                                        <p style={{ fontSize: '2rem', fontWeight: 700, color: '#f59e0b', margin: 0 }}>
+                                            {studentAnalytics.overallAttendanceRate}%
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {/* ── Visual Analytics Charts Row ── */}
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
+                                    {/* Chart 1: Interactive Class Comparison Chart */}
+                                    <div className="card">
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                            <div>
+                                                <h3 className="card-title" style={{ margin: 0 }}>Class Performance Comparison</h3>
+                                                <p style={{ margin: '0.2rem 0 0', fontSize: '0.75rem', color: '#64748b' }}>
+                                                    💡 Click on any bar to filter and focus on that class
+                                                </p>
+                                            </div>
+                                            {/* Interactive Metric Switcher Buttons */}
+                                            <div style={{ display: 'flex', background: '#f1f5f9', padding: '0.2rem', borderRadius: '0.4rem', gap: '0.2rem' }}>
+                                                <button
+                                                    onClick={() => setActiveChartMetric('average')}
+                                                    style={{
+                                                        padding: '0.25rem 0.55rem',
+                                                        fontSize: '0.75rem',
+                                                        fontWeight: 600,
+                                                        border: 'none',
+                                                        borderRadius: '0.3rem',
+                                                        cursor: 'pointer',
+                                                        background: activeChartMetric === 'average' ? '#fff' : 'transparent',
+                                                        color: activeChartMetric === 'average' ? '#1e293b' : '#64748b',
+                                                        boxShadow: activeChartMetric === 'average' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none'
+                                                    }}
+                                                >
+                                                    Avg (%)
+                                                </button>
+                                                <button
+                                                    onClick={() => setActiveChartMetric('attendance')}
+                                                    style={{
+                                                        padding: '0.25rem 0.55rem',
+                                                        fontSize: '0.75rem',
+                                                        fontWeight: 600,
+                                                        border: 'none',
+                                                        borderRadius: '0.3rem',
+                                                        cursor: 'pointer',
+                                                        background: activeChartMetric === 'attendance' ? '#fff' : 'transparent',
+                                                        color: activeChartMetric === 'attendance' ? '#1e293b' : '#64748b',
+                                                        boxShadow: activeChartMetric === 'attendance' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none'
+                                                    }}
+                                                >
+                                                    Attendance (%)
+                                                </button>
+                                                <button
+                                                    onClick={() => setActiveChartMetric('tests')}
+                                                    style={{
+                                                        padding: '0.25rem 0.55rem',
+                                                        fontSize: '0.75rem',
+                                                        fontWeight: 600,
+                                                        border: 'none',
+                                                        borderRadius: '0.3rem',
+                                                        cursor: 'pointer',
+                                                        background: activeChartMetric === 'tests' ? '#fff' : 'transparent',
+                                                        color: activeChartMetric === 'tests' ? '#1e293b' : '#64748b',
+                                                        boxShadow: activeChartMetric === 'tests' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none'
+                                                    }}
+                                                >
+                                                    Tests Count
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div style={{ height: 230 }}>
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart
+                                                    data={studentAnalytics.classAveragesComparison.map(c => ({
+                                                        name: c.displayName,
+                                                        className: c.className,
+                                                        value: activeChartMetric === 'average'
+                                                            ? c.averagePercentage
+                                                            : activeChartMetric === 'attendance'
+                                                            ? c.attendanceRate
+                                                            : c.totalTests,
+                                                        average: c.averagePercentage,
+                                                        attendance: c.attendanceRate,
+                                                        tests: c.totalTests,
+                                                        topper: c.topperName,
+                                                        topperScore: c.topperPercentage
+                                                    }))}
+                                                    margin={{ top: 10, right: 10, left: -10, bottom: 5 }}
+                                                    onClick={(data: any) => {
+                                                        if (data && data.activePayload && data.activePayload[0]) {
+                                                            const rawClass = data.activePayload[0].payload.className;
+                                                            setSelectedClassFilter(rawClass);
+                                                        }
+                                                    }}
+                                                >
+                                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} />
+                                                    <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} />
+                                                    <Tooltip
+                                                        content={({ active, payload }) => {
+                                                            if (active && payload && payload.length) {
+                                                                const p = payload[0].payload;
+                                                                return (
+                                                                    <div style={{ background: '#fff', padding: '0.75rem 1rem', borderRadius: '0.5rem', boxShadow: '0 4px 12px rgba(0,0,0,0.15)', fontSize: '0.8rem', border: '1px solid #e2e8f0' }}>
+                                                                        <p style={{ fontWeight: 700, margin: '0 0 0.35rem', color: '#1e293b', fontSize: '0.9rem' }}>{p.name}</p>
+                                                                        <p style={{ margin: '0.15rem 0', color: '#10b981' }}>Class Average: <strong>{p.average}%</strong></p>
+                                                                        <p style={{ margin: '0.15rem 0', color: '#f59e0b' }}>Attendance: <strong>{p.attendance}%</strong></p>
+                                                                        <p style={{ margin: '0.15rem 0', color: '#0284c7' }}>Tests Conducted: <strong>{p.tests}</strong></p>
+                                                                        {p.topper && p.topper !== '—' && (
+                                                                            <p style={{ margin: '0.25rem 0 0', color: '#7c3aed', borderTop: '1px dashed #e2e8f0', paddingTop: '0.25rem' }}>
+                                                                                🏆 Topper: <strong>{p.topper} ({p.topperScore}%)</strong>
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            }
+                                                            return null;
+                                                        }}
+                                                    />
+                                                    <Bar dataKey="value" radius={[4, 4, 0, 0]} cursor="pointer">
+                                                        {studentAnalytics.classAveragesComparison.map((entry, index) => {
+                                                            let barColor = '#7c3aed';
+                                                            if (activeChartMetric === 'average') {
+                                                                barColor = entry.averagePercentage >= 70 ? '#10b981' : entry.averagePercentage >= 50 ? '#f59e0b' : '#ef4444';
+                                                            } else if (activeChartMetric === 'attendance') {
+                                                                barColor = entry.attendanceRate >= 80 ? '#3b82f6' : entry.attendanceRate >= 60 ? '#f59e0b' : '#ef4444';
+                                                            } else {
+                                                                barColor = '#0284c7';
+                                                            }
+                                                            if (selectedClassFilter && selectedClassFilter === entry.className) {
+                                                                barColor = '#1a365d';
+                                                            }
+                                                            return <Cell key={`cell-${index}`} fill={barColor} />;
+                                                        })}
+                                                    </Bar>
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
+                                    </div>
+
+                                    {/* Chart 2: Subject Performance Matrix & Grade Distribution */}
+                                    <div className="card">
+                                        <h3 className="card-title" style={{ marginBottom: '0.5rem' }}>Subject Performance Matrix</h3>
+                                        <p style={{ margin: '0 0 0.75rem', fontSize: '0.75rem', color: '#64748b' }}>
+                                            Average student performance in your assigned subjects
+                                        </p>
+                                        <div style={{ height: 140, marginBottom: '1rem' }}>
+                                            {studentAnalytics.subjectAveragesComparison.length === 0 ? (
+                                                <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
+                                                    No subject test data recorded yet.
+                                                </div>
+                                            ) : (
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <BarChart
+                                                        data={studentAnalytics.subjectAveragesComparison.map(s => ({
+                                                            name: s.subjectName,
+                                                            Average: s.averagePercentage,
+                                                            totalTests: s.totalTests,
+                                                            color: SUBJECT_COLORS[s.subjectName as keyof typeof SUBJECT_COLORS] || '#64748b'
+                                                        }))}
+                                                        margin={{ top: 5, right: 10, left: -10, bottom: 5 }}
+                                                    >
+                                                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} />
+                                                        <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} />
+                                                        <Tooltip
+                                                            contentStyle={{ borderRadius: '0.5rem', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)', fontSize: '0.85rem' }}
+                                                            formatter={(value: any) => [`${value}%`, 'Average']}
+                                                        />
+                                                        <Bar dataKey="Average" radius={[4, 4, 0, 0]}>
+                                                            {studentAnalytics.subjectAveragesComparison.map((entry, idx) => (
+                                                                <Cell key={`sub-${idx}`} fill={SUBJECT_COLORS[entry.subjectName as keyof typeof SUBJECT_COLORS] || '#64748b'} />
+                                                            ))}
+                                                        </Bar>
+                                                    </BarChart>
+                                                </ResponsiveContainer>
+                                            )}
+                                        </div>
+
+                                        {/* Performance Tier Summary */}
+                                        <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem' }}>
+                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.5rem', textAlign: 'center' }}>
+                                                <div style={{ background: '#f3e8ff', padding: '0.4rem', borderRadius: '0.4rem' }}>
+                                                    <span style={{ fontSize: '0.7rem', color: '#6b21a8', fontWeight: 600, display: 'block' }}>≥80%</span>
+                                                    <strong style={{ fontSize: '1.05rem', color: '#7e22ce' }}>{studentAnalytics.systemGradeDistribution.distinction}</strong>
+                                                    <span style={{ fontSize: '0.65rem', color: '#6b21a8', display: 'block' }}>Distinction</span>
+                                                </div>
+                                                <div style={{ background: '#ecfdf5', padding: '0.4rem', borderRadius: '0.4rem' }}>
+                                                    <span style={{ fontSize: '0.7rem', color: '#047857', fontWeight: 600, display: 'block' }}>60-79%</span>
+                                                    <strong style={{ fontSize: '1.05rem', color: '#059669' }}>{studentAnalytics.systemGradeDistribution.firstClass}</strong>
+                                                    <span style={{ fontSize: '0.65rem', color: '#047857', display: 'block' }}>1st Class</span>
+                                                </div>
+                                                <div style={{ background: '#fef3c7', padding: '0.4rem', borderRadius: '0.4rem' }}>
+                                                    <span style={{ fontSize: '0.7rem', color: '#b45309', fontWeight: 600, display: 'block' }}>40-59%</span>
+                                                    <strong style={{ fontSize: '1.05rem', color: '#d97706' }}>{studentAnalytics.systemGradeDistribution.secondClass}</strong>
+                                                    <span style={{ fontSize: '0.65rem', color: '#b45309', display: 'block' }}>2nd Class</span>
+                                                </div>
+                                                <div style={{ background: '#fee2e2', padding: '0.4rem', borderRadius: '0.4rem' }}>
+                                                    <span style={{ fontSize: '0.7rem', color: '#b91c1c', fontWeight: 600, display: 'block' }}>&lt;40%</span>
+                                                    <strong style={{ fontSize: '1.05rem', color: '#dc2626' }}>{studentAnalytics.systemGradeDistribution.needsAttention}</strong>
+                                                    <span style={{ fontSize: '0.65rem', color: '#b91c1c', display: 'block' }}>Support</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* ── Highlights: Top 3 Achievers & Academic Support Needed ── */}
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
+                                    {/* Card 1: Top 3 Achievers */}
+                                    <div className="card" style={{ padding: '1.25rem' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
+                                            <Trophy size={20} color="#d4942a" />
+                                            <h3 className="card-title" style={{ margin: 0, color: '#1e293b' }}>
+                                                Top 3 Achievers
+                                            </h3>
+                                        </div>
+                                        {studentAnalytics.topAchievers.length === 0 ? (
+                                            <p style={{ color: '#94a3b8', textAlign: 'center', padding: '1.5rem 0' }}>No student records found</p>
+                                        ) : (
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                                                {studentAnalytics.topAchievers.map((st, idx) => {
+                                                    const badgeIcon = idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉';
+                                                    return (
+                                                        <div
+                                                            key={idx}
+                                                            onClick={() => setSelectedPerformanceStudent({ name: st.name, rollNo: st.rollNo, className: st.className })}
+                                                            style={{
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'space-between',
+                                                                padding: '0.75rem 1rem',
+                                                                backgroundColor: idx === 0 ? '#fefce8' : '#f8fafc',
+                                                                border: `1px solid ${idx === 0 ? '#fef08a' : '#e2e8f0'}`,
+                                                                borderRadius: '0.6rem',
+                                                                cursor: 'pointer',
+                                                                transition: 'transform 0.15s, box-shadow 0.15s'
+                                                            }}
+                                                        >
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                                                                <span style={{ fontSize: '1.3rem' }}>{badgeIcon}</span>
+                                                                <div>
+                                                                    <div style={{ fontWeight: 700, color: '#1e293b', fontSize: '0.92rem' }}>
+                                                                        {st.name}
+                                                                    </div>
+                                                                    <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                                                        <span style={{ backgroundColor: '#e2e8f0', padding: '0.1rem 0.4rem', borderRadius: '0.25rem', fontWeight: 600 }}>{st.displayName}</span>
+                                                                        {st.rollNo && <span>Roll: {st.rollNo}</span>}
+                                                                        <span>• {st.testsTaken} tests</span>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            <div style={{ textAlign: 'right' }}>
+                                                                <span style={{ fontSize: '1.15rem', fontWeight: 800, color: '#10b981' }}>
+                                                                    {st.averagePercentage}%
+                                                                </span>
+                                                                <span style={{ fontSize: '0.7rem', color: '#64748b', display: 'block' }}>Average</span>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Card 2: Academic Support Needed (< 50% Average) */}
+                                    <div className="card" style={{ padding: '1.25rem' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
+                                            <AlertTriangle size={20} color="#ef4444" />
+                                            <h3 className="card-title" style={{ margin: 0, color: '#1e293b' }}>
+                                                Students Needing Support (&lt;50% Avg)
+                                            </h3>
+                                        </div>
+                                        {studentAnalytics.studentsNeedingAttention.length === 0 ? (
+                                            <div style={{ textAlign: 'center', padding: '2rem 1rem', color: '#10b981', background: '#ecfdf5', borderRadius: '0.5rem' }}>
+                                                <CheckCircle2 size={24} style={{ margin: '0 auto 0.35rem' }} />
+                                                <p style={{ fontWeight: 600, fontSize: '0.9rem', margin: 0 }}>All students are scoring 50% or above!</p>
+                                            </div>
+                                        ) : (
+                                            <div style={{ maxHeight: '210px', overflowY: 'auto', border: '1px solid #fee2e2', borderRadius: '0.5rem' }}>
+                                                <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                                    <thead>
+                                                        <tr style={{ background: '#fef2f2', borderBottom: '1px solid #fecaca', fontSize: '0.75rem', color: '#991b1b' }}>
+                                                            <th style={{ padding: '0.5rem 0.75rem', textAlign: 'left' }}>Student</th>
+                                                            <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>Class</th>
+                                                            <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>Avg %</th>
+                                                            <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>Tests</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {studentAnalytics.studentsNeedingAttention.slice(0, 8).map((st, idx) => (
+                                                            <tr
+                                                                key={idx}
+                                                                onClick={() => setSelectedPerformanceStudent({ name: st.name, rollNo: st.rollNo, className: st.className })}
+                                                                style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer', fontSize: '0.82rem' }}
+                                                            >
+                                                                <td style={{ padding: '0.5rem 0.75rem', fontWeight: 600, color: '#1e293b' }}>
+                                                                    {st.name}
+                                                                </td>
+                                                                <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center', color: '#64748b' }}>
+                                                                    <span style={{ backgroundColor: '#f1f5f9', padding: '0.1rem 0.4rem', borderRadius: '0.25rem', fontSize: '0.75rem' }}>
+                                                                        {st.displayName.replace(/^Class\s*/i, '')}
+                                                                    </span>
+                                                                </td>
+                                                                <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                                                                    <span style={{ color: '#dc2626', fontWeight: 700, backgroundColor: '#fee2e2', padding: '0.1rem 0.45rem', borderRadius: '0.3rem', fontSize: '0.78rem' }}>
+                                                                        {st.averagePercentage}%
+                                                                    </span>
+                                                                </td>
+                                                                <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', color: '#64748b' }}>
+                                                                    {st.testsTaken}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* ── Class Breakdown & Student Leaderboard ── */}
+                                {!selectedClassFilter ? (
+                                    /* 1. All Classes Summary Grid */
+                                    <div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                                            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, color: '#1e293b', margin: 0, fontFamily: 'Outfit, sans-serif' }}>
+                                                Summary Information of Assigned Classes ({studentAnalytics.classes.length})
+                                            </h3>
+                                        </div>
+
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem' }}>
+                                            {studentAnalytics.classes.map((cls) => {
+                                                const avgColor = cls.classAverage >= 70 ? '#10b981' : cls.classAverage >= 50 ? '#f59e0b' : '#ef4444';
+                                                const avgBg = cls.classAverage >= 70 ? '#ecfdf5' : cls.classAverage >= 50 ? '#fef3c7' : '#fee2e2';
+
+                                                return (
+                                                    <div
+                                                        key={cls.className}
+                                                        className="card"
+                                                        style={{
+                                                            padding: '1.25rem',
+                                                            display: 'flex',
+                                                            flexDirection: 'column',
+                                                            justifyContent: 'space-between',
+                                                            borderTop: `4px solid ${avgColor}`,
+                                                            transition: 'transform 0.15s ease, box-shadow 0.15s ease'
+                                                        }}
+                                                    >
+                                                        <div>
+                                                            {/* Class Header */}
+                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
+                                                                <div>
+                                                                    <h4 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: '#1e293b', fontFamily: 'Outfit, sans-serif' }}>
+                                                                        {cls.displayName}
+                                                                    </h4>
+                                                                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                                                                        {cls.activeStudents} Active Students • {cls.totalTests} Tests
+                                                                    </span>
+                                                                </div>
+                                                                <div style={{ textAlign: 'right' }}>
+                                                                    <div style={{ backgroundColor: avgBg, color: avgColor, padding: '0.2rem 0.6rem', borderRadius: '0.4rem', fontWeight: 800, fontSize: '1.1rem' }}>
+                                                                        {cls.classAverage}%
+                                                                    </div>
+                                                                    <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Class Average</span>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Key Stats Row */}
+                                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem', backgroundColor: '#f8fafc', padding: '0.6rem 0.75rem', borderRadius: '0.5rem' }}>
+                                                                <div>
+                                                                    <span style={{ fontSize: '0.7rem', color: '#64748b', display: 'block' }}>Attendance Rate</span>
+                                                                    <strong style={{ fontSize: '0.9rem', color: '#1e293b' }}>{cls.attendanceRate}%</strong>
+                                                                </div>
+                                                                <div>
+                                                                    <span style={{ fontSize: '0.7rem', color: '#64748b', display: 'block' }}>Class Topper</span>
+                                                                    <strong style={{ fontSize: '0.85rem', color: '#7c3aed', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
+                                                                        {cls.topper ? `${cls.topper.name} (${cls.topper.averagePercentage}%)` : '—'}
+                                                                    </strong>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Subjects breakdown pills */}
+                                                            <div style={{ marginBottom: '1.25rem' }}>
+                                                                <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b', display: 'block', marginBottom: '0.35rem' }}>Subject Averages:</span>
+                                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                                                    {cls.subjects.filter(sub => sub.testCount >= 1).length === 0 ? (
+                                                                        <span style={{ fontSize: '0.75rem', color: '#94a3b8', fontStyle: 'italic' }}>No subject tests recorded</span>
+                                                                    ) : (
+                                                                        cls.subjects.filter(sub => sub.testCount >= 1).map(sub => {
+                                                                            const subColor = SUBJECT_COLORS[sub.subjectName as keyof typeof SUBJECT_COLORS] || '#64748b';
+                                                                            return (
+                                                                                <span
+                                                                                    key={sub.subjectName}
+                                                                                    style={{
+                                                                                        fontSize: '0.75rem',
+                                                                                        backgroundColor: '#fff',
+                                                                                        border: `1px solid ${subColor}40`,
+                                                                                        color: '#1e293b',
+                                                                                        padding: '0.2rem 0.5rem',
+                                                                                        borderRadius: '0.35rem',
+                                                                                        display: 'inline-flex',
+                                                                                        alignItems: 'center',
+                                                                                        gap: '0.25rem'
+                                                                                    }}
+                                                                                >
+                                                                                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: subColor }} />
+                                                                                    <strong>{sub.subjectName}:</strong> {sub.averagePercentage}%
+                                                                                </span>
+                                                                            );
+                                                                        })
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Drilldown button */}
+                                                        <button
+                                                            onClick={() => setSelectedClassFilter(cls.className)}
+                                                            style={{
+                                                                width: '100%',
+                                                                padding: '0.55rem',
+                                                                backgroundColor: '#f1f5f9',
+                                                                color: '#1e293b',
+                                                                border: '1px solid #e2e8f0',
+                                                                borderRadius: '0.4rem',
+                                                                fontSize: '0.82rem',
+                                                                fontWeight: 600,
+                                                                cursor: 'pointer',
+                                                                transition: 'all 0.2s',
+                                                                textAlign: 'center'
+                                                            }}
+                                                        >
+                                                            View Class Details & Leaderboard →
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    /* 2. Specific Class Drilldown View */
+                                    currentSelectedClassData && (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                                            {/* Class Header Banner */}
+                                            <div className="card" style={{ padding: '1.25rem 1.5rem', background: 'linear-gradient(135deg, #1a365d 0%, #2a4365 100%)', color: '#fff' }}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+                                                    <div>
+                                                        <button
+                                                            onClick={() => setSelectedClassFilter('')}
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '0.35rem',
+                                                                background: 'rgba(255, 255, 255, 0.15)',
+                                                                border: 'none',
+                                                                color: '#fff',
+                                                                padding: '0.3rem 0.65rem',
+                                                                borderRadius: '0.3rem',
+                                                                fontSize: '0.75rem',
+                                                                fontWeight: 600,
+                                                                cursor: 'pointer',
+                                                                marginBottom: '0.5rem'
+                                                            }}
+                                                        >
+                                                            <ArrowLeft size={13} /> Back to All Classes
+                                                        </button>
+                                                        <h3 style={{ fontSize: '1.5rem', fontWeight: 700, margin: 0, fontFamily: 'Outfit, sans-serif' }}>
+                                                            {currentSelectedClassData.displayName} Analytics
+                                                        </h3>
+                                                        <p style={{ margin: '0.2rem 0 0', opacity: 0.85, fontSize: '0.85rem' }}>
+                                                            {currentSelectedClassData.activeStudents} Students • {currentSelectedClassData.totalTests} Tests Recorded
+                                                        </p>
+                                                    </div>
+
+                                                    <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap' }}>
+                                                        <div style={{ textAlign: 'center', background: 'rgba(255, 255, 255, 0.1)', padding: '0.5rem 1rem', borderRadius: '0.5rem' }}>
+                                                            <span style={{ fontSize: '0.7rem', opacity: 0.85, display: 'block' }}>Class Average</span>
+                                                            <strong style={{ fontSize: '1.3rem' }}>{currentSelectedClassData.classAverage}%</strong>
+                                                        </div>
+                                                        <div style={{ textAlign: 'center', background: 'rgba(255, 255, 255, 0.1)', padding: '0.5rem 1rem', borderRadius: '0.5rem' }}>
+                                                            <span style={{ fontSize: '0.7rem', opacity: 0.85, display: 'block' }}>Attendance</span>
+                                                            <strong style={{ fontSize: '1.3rem' }}>{currentSelectedClassData.attendanceRate}%</strong>
+                                                        </div>
+                                                        <div style={{ textAlign: 'center', background: 'rgba(255, 255, 255, 0.1)', padding: '0.5rem 1rem', borderRadius: '0.5rem' }}>
+                                                            <span style={{ fontSize: '0.7rem', opacity: 0.85, display: 'block' }}>Class Topper</span>
+                                                            <strong style={{ fontSize: '1.05rem', color: '#fef08a' }}>
+                                                                {currentSelectedClassData.topper ? currentSelectedClassData.topper.name : '—'}
+                                                            </strong>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Subject Breakdown Table for this Class */}
+                                            <div className="card">
+                                                <h3 className="card-title" style={{ marginBottom: '1rem' }}>Subject Performance Breakdown</h3>
+                                                <div style={{ overflowX: 'auto' }}>
+                                                    <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                                        <thead>
+                                                            <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '0.82rem' }}>
+                                                                <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Subject</th>
+                                                                <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Tests Conducted</th>
+                                                                <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Subject Average</th>
+                                                                <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Subject Topper</th>
+                                                                <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Top Score</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {currentSelectedClassData.subjects.filter(s => s.testCount >= 1).map((sub, idx) => {
+                                                                const subColor = SUBJECT_COLORS[sub.subjectName as keyof typeof SUBJECT_COLORS] || '#64748b';
+                                                                return (
+                                                                    <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9', fontSize: '0.88rem' }}>
+                                                                        <td style={{ padding: '0.75rem 1rem', fontWeight: 600, color: '#1e293b' }}>
+                                                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                                                                                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: subColor }} />
+                                                                                {sub.subjectName}
+                                                                            </span>
+                                                                        </td>
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center', color: '#64748b' }}>
+                                                                            {sub.testCount}
+                                                                        </td>
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                                                                            <span style={{ fontWeight: 700, color: sub.averagePercentage >= 70 ? '#10b981' : sub.averagePercentage >= 50 ? '#f59e0b' : '#ef4444' }}>
+                                                                                {sub.averagePercentage}%
+                                                                            </span>
+                                                                        </td>
+                                                                        <td style={{ padding: '0.75rem 1rem', color: '#1e293b', fontWeight: 500 }}>
+                                                                            {sub.topperName}
+                                                                        </td>
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'right', fontWeight: 700, color: '#10b981' }}>
+                                                                            {sub.topperPercentage > 0 ? `${sub.topperPercentage}%` : '—'}
+                                                                        </td>
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+
+                                            {/* Student Leaderboard & Rankings Table */}
+                                            <div className="card">
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+                                                    <div>
+                                                        <h3 className="card-title" style={{ margin: 0 }}>Class Student Leaderboard</h3>
+                                                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+                                                            Showing {sortedClassStudents.length} students • Click any student to view their complete performance report
+                                                        </p>
+                                                    </div>
+                                                    <div style={{ minWidth: '220px' }}>
+                                                        <input
+                                                            type="text"
+                                                            value={studentSearchFilter}
+                                                            onChange={e => setStudentSearchFilter(e.target.value)}
+                                                            placeholder="🔍 Filter student..."
+                                                            style={{
+                                                                width: '100%',
+                                                                fontSize: '0.85rem',
+                                                                border: '1px solid #e2e8f0',
+                                                                borderRadius: '0.4rem',
+                                                                padding: '0.4rem 0.65rem',
+                                                                outline: 'none'
+                                                            }}
+                                                        />
+                                                    </div>
+                                                </div>
+
+                                                <div style={{ overflowX: 'auto' }}>
+                                                    <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                                        <thead>
+                                                            <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '0.82rem' }}>
+                                                                <th onClick={() => handleRankSort('rank')} style={{ padding: '0.75rem 1rem', textAlign: 'center', cursor: 'pointer' }}>
+                                                                    Rank {getRankSortIcon('rank')}
+                                                                </th>
+                                                                <th onClick={() => handleRankSort('name')} style={{ padding: '0.75rem 1rem', textAlign: 'left', cursor: 'pointer' }}>
+                                                                    Student Name {getRankSortIcon('name')}
+                                                                </th>
+                                                                <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Roll No</th>
+                                                                <th onClick={() => handleRankSort('testsTaken')} style={{ padding: '0.75rem 1rem', textAlign: 'center', cursor: 'pointer' }}>
+                                                                    Tests {getRankSortIcon('testsTaken')}
+                                                                </th>
+                                                                <th onClick={() => handleRankSort('attendancePercentage')} style={{ padding: '0.75rem 1rem', textAlign: 'center', cursor: 'pointer' }}>
+                                                                    Attendance {getRankSortIcon('attendancePercentage')}
+                                                                </th>
+                                                                <th onClick={() => handleRankSort('averagePercentage')} style={{ padding: '0.75rem 1rem', textAlign: 'center', cursor: 'pointer' }}>
+                                                                    Average Score {getRankSortIcon('averagePercentage')}
+                                                                </th>
+                                                                {currentSelectedClassData.subjects.filter(s => s.testCount >= 1).map(sub => (
+                                                                    <th key={sub.subjectName} style={{ padding: '0.75rem 0.75rem', textAlign: 'center' }}>
+                                                                        {sub.subjectName}
+                                                                    </th>
+                                                                ))}
+                                                                <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Status</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {sortedClassStudents.map((st, idx) => {
+                                                                const isDeleted = st.status === 'Deleted';
+                                                                const rankBadge = st.rank === 1 ? '🥇 #1' : st.rank === 2 ? '🥈 #2' : st.rank === 3 ? '🥉 #3' : st.rank ? `#${st.rank}` : '—';
+                                                                const rankBg = st.rank === 1 ? '#fef08a' : st.rank === 2 ? '#e2e8f0' : st.rank === 3 ? '#fed7aa' : 'transparent';
+                                                                const avgColor = st.averagePercentage >= 70 ? '#10b981' : st.averagePercentage >= 50 ? '#f59e0b' : '#ef4444';
+
+                                                                return (
+                                                                    <tr
+                                                                        key={idx}
+                                                                        style={{
+                                                                            borderBottom: '1px solid #f1f5f9',
+                                                                            backgroundColor: idx % 2 === 0 ? '#fff' : '#fafafa',
+                                                                            opacity: isDeleted ? 0.6 : 1,
+                                                                            fontSize: '0.88rem'
+                                                                        }}
+                                                                    >
+                                                                        {/* Rank */}
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                                                                            <span style={{
+                                                                                display: 'inline-block',
+                                                                                padding: '0.15rem 0.45rem',
+                                                                                borderRadius: '0.35rem',
+                                                                                backgroundColor: rankBg,
+                                                                                fontWeight: st.rank && st.rank <= 3 ? 800 : 600,
+                                                                                color: st.rank && st.rank <= 3 ? '#0f172a' : '#64748b',
+                                                                                fontSize: '0.8rem'
+                                                                            }}>
+                                                                                {rankBadge}
+                                                                            </span>
+                                                                        </td>
+
+                                                                        {/* Student Name */}
+                                                                        <td style={{ padding: '0.75rem 1rem' }}>
+                                                                            <button
+                                                                                onClick={() => setSelectedPerformanceStudent({ name: st.name, rollNo: st.rollNo, className: currentSelectedClassData.className })}
+                                                                                style={{
+                                                                                    background: 'none',
+                                                                                    border: 'none',
+                                                                                    padding: 0,
+                                                                                    color: '#1a365d',
+                                                                                    fontWeight: 600,
+                                                                                    fontSize: '0.9rem',
+                                                                                    cursor: 'pointer',
+                                                                                    textAlign: 'left',
+                                                                                    textDecoration: 'underline',
+                                                                                    textUnderlineOffset: '2px'
+                                                                                }}
+                                                                                title="Click to view detailed student performance dashboard"
+                                                                            >
+                                                                                {st.name}
+                                                                            </button>
+                                                                        </td>
+
+                                                                        {/* Roll No */}
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center', color: '#64748b', fontSize: '0.82rem' }}>
+                                                                            {st.rollNo || '—'}
+                                                                        </td>
+
+                                                                        {/* Tests Taken */}
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center', color: '#334155' }}>
+                                                                            {st.testsTaken} / {st.totalTests}
+                                                                        </td>
+
+                                                                        {/* Attendance */}
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center', color: '#334155' }}>
+                                                                            {st.attendancePercentage}%
+                                                                        </td>
+
+                                                                        {/* Average */}
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                                                                            <span style={{
+                                                                                padding: '0.2rem 0.5rem',
+                                                                                borderRadius: '0.35rem',
+                                                                                backgroundColor: `${avgColor}15`,
+                                                                                color: avgColor,
+                                                                                fontWeight: 700
+                                                                            }}>
+                                                                                {st.averagePercentage}%
+                                                                            </span>
+                                                                        </td>
+
+                                                                        {/* Subject Scores */}
+                                                                        {currentSelectedClassData.subjects.filter(s => s.testCount >= 1).map(sub => {
+                                                                            const score = st.subjectAverages[sub.subjectName];
+                                                                            return (
+                                                                                <td key={sub.subjectName} style={{ padding: '0.75rem 0.75rem', textAlign: 'center', color: score !== null && score !== undefined ? '#334155' : '#cbd5e1', fontSize: '0.82rem' }}>
+                                                                                    {score !== null && score !== undefined ? `${score}%` : '—'}
+                                                                                </td>
+                                                                            );
+                                                                        })}
+
+                                                                        {/* Status */}
+                                                                        <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                                                                            {isDeleted ? (
+                                                                                <span style={{ color: '#ef4444', backgroundColor: '#fee2e2', padding: '0.15rem 0.45rem', borderRadius: '1rem', fontSize: '0.7rem', fontWeight: 600 }}>
+                                                                                    Deleted
+                                                                                </span>
+                                                                            ) : (
+                                                                                <span style={{ color: '#10b981', backgroundColor: '#ecfdf5', padding: '0.15rem 0.45rem', borderRadius: '1rem', fontSize: '0.7rem', fontWeight: 600 }}>
+                                                                                    Active
+                                                                                </span>
+                                                                            )}
+                                                                        </td>
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+
+                                            {/* Recent Tests Table */}
+                                            {currentSelectedClassData.recentTests && currentSelectedClassData.recentTests.length > 0 && (
+                                                <div className="card">
+                                                    <h3 className="card-title" style={{ marginBottom: '1rem' }}>Recent Tests Recorded ({currentSelectedClassData.recentTests.length})</h3>
+                                                    <div style={{ overflowX: 'auto' }}>
+                                                        <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                                            <thead>
+                                                                <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '0.82rem' }}>
+                                                                    <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Date</th>
+                                                                    <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Subject</th>
+                                                                    <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Topic Name</th>
+                                                                    <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Total Marks</th>
+                                                                    <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Class Average</th>
+                                                                    <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Topper</th>
+                                                                    <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Attendance</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                {currentSelectedClassData.recentTests.map((t, idx) => {
+                                                                    const subColor = SUBJECT_COLORS[t.subject as keyof typeof SUBJECT_COLORS] || '#64748b';
+                                                                    return (
+                                                                        <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9', fontSize: '0.88rem' }}>
+                                                                            <td style={{ padding: '0.75rem 1rem', whiteSpace: 'nowrap', color: '#64748b', fontSize: '0.82rem' }}>
+                                                                                {new Date(t.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                                                            </td>
+                                                                            <td style={{ padding: '0.75rem 1rem' }}>
+                                                                                <span style={{
+                                                                                    backgroundColor: `${subColor}15`,
+                                                                                    color: subColor,
+                                                                                    padding: '0.15rem 0.5rem',
+                                                                                    borderRadius: '0.3rem',
+                                                                                    fontWeight: 600,
+                                                                                    fontSize: '0.78rem'
+                                                                                }}>
+                                                                                    {t.subject}
+                                                                                </span>
+                                                                            </td>
+                                                                            <td style={{ padding: '0.75rem 1rem', fontWeight: 600, color: '#1e293b' }}>
+                                                                                {t.topicName}
+                                                                            </td>
+                                                                            <td style={{ padding: '0.75rem 1rem', textAlign: 'center', color: '#64748b' }}>
+                                                                                {t.totalMarks}
+                                                                            </td>
+                                                                            <td style={{ padding: '0.75rem 1rem', textAlign: 'center', fontWeight: 700, color: '#10b981' }}>
+                                                                                {t.classAveragePercentage}% ({t.classAverage})
+                                                                            </td>
+                                                                            <td style={{ padding: '0.75rem 1rem', color: '#7c3aed', fontWeight: 600 }}>
+                                                                                {t.topperName} ({t.topperMarks}/{t.totalMarks})
+                                                                            </td>
+                                                                            <td style={{ padding: '0.75rem 1rem', textAlign: 'right', color: '#64748b', fontSize: '0.82rem' }}>
+                                                                                {t.presentCount} Present • {t.absentCount} Absent
+                                                                            </td>
+                                                                        </tr>
+                                                                    );
+                                                                })}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )
+                                )}
+                            </>
                         )}
                     </div>
                 )}
@@ -2328,7 +3522,35 @@ export default function TeacherDashboard() {
                                             return (
                                                 <tr key={teacher.id} style={{ borderBottom: '1px solid #e2e8f0', backgroundColor: idx % 2 === 0 ? '#fff' : '#f8fafc' }}>
                                                     <td style={{ padding: '0.75rem 1rem', fontWeight: 600, color: '#334155' }}>
-                                                        {teacher.name}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSelectedTeacherFilter(teacher.name);
+                                                                setSelectedClassFilter('');
+                                                                setActiveTab('studentAnalytics');
+                                                                fetchStudentAnalytics(teacher.name);
+                                                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                                                            }}
+                                                            style={{
+                                                                background: 'none',
+                                                                border: 'none',
+                                                                padding: 0,
+                                                                color: '#7c3aed',
+                                                                fontWeight: 700,
+                                                                fontSize: '0.92rem',
+                                                                cursor: 'pointer',
+                                                                textAlign: 'left',
+                                                                textDecoration: 'underline',
+                                                                textUnderlineOffset: '3px',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '0.35rem'
+                                                            }}
+                                                            title={`Click to view Student Analytics for ${teacher.name}`}
+                                                        >
+                                                            {teacher.name}
+                                                            <span style={{ fontSize: '0.8rem', color: '#9333ea' }}>↗</span>
+                                                        </button>
                                                     </td>
                                                     <td style={{ padding: '0.75rem 1rem' }}>
                                                         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -2524,7 +3746,35 @@ export default function TeacherDashboard() {
                                                             style={{ padding: '0.4rem', borderRadius: '0.3rem', border: '1px solid #cbd5e1', width: '100%', outline: 'none' }}
                                                         />
                                                     ) : (
-                                                        teacher.name
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSelectedTeacherFilter(teacher.name);
+                                                                setSelectedClassFilter('');
+                                                                setActiveTab('studentAnalytics');
+                                                                fetchStudentAnalytics(teacher.name);
+                                                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                                                            }}
+                                                            style={{
+                                                                background: 'none',
+                                                                border: 'none',
+                                                                padding: 0,
+                                                                color: '#7c3aed',
+                                                                fontWeight: 600,
+                                                                fontSize: '0.9rem',
+                                                                cursor: 'pointer',
+                                                                textAlign: 'left',
+                                                                textDecoration: 'underline',
+                                                                textUnderlineOffset: '2px',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '0.35rem'
+                                                            }}
+                                                            title={`Click to view Student Analytics for ${teacher.name}`}
+                                                        >
+                                                            {teacher.name}
+                                                            <span style={{ fontSize: '0.8rem', color: '#9333ea' }}>↗</span>
+                                                        </button>
                                                     )}
                                                 </td>
                                                 <td style={{ padding: '0.75rem 1rem' }}>
@@ -2667,15 +3917,28 @@ export default function TeacherDashboard() {
                                     Cancel
                                 </button>
                                 <button
-                                    onClick={() => {
+                                    onClick={async () => {
                                         if (newClassNameModalInput.trim()) {
                                             const formattedClass = newClassNameModalInput.trim().toUpperCase().startsWith('CLASS_') ? newClassNameModalInput.trim() : `Class_${newClassNameModalInput.trim()}`;
                                             if (!classes.includes(formattedClass)) {
                                                 setClasses([...classes, formattedClass]);
                                                 setSelectedClass(formattedClass);
+                                                const enteredName = newClassNameModalInput.trim();
                                                 setNewClassNameModalInput('');
                                                 setShowAddClassModal(false);
-                                                toast.success('Class added locally! Add a student to save it permanently.');
+
+                                                // Call API to log event in teacher_logs
+                                                try {
+                                                    await fetch('/api/admin/classes', {
+                                                        method: 'POST',
+                                                        headers: { 'Content-Type': 'application/json' },
+                                                        body: JSON.stringify({ className: formattedClass })
+                                                    });
+                                                } catch (err) {
+                                                    console.error('Failed to log add class:', err);
+                                                }
+
+                                                toast.success('Class added! Add a student to save it permanently.');
                                             } else {
                                                 toast.error('Class already exists');
                                             }
@@ -2697,7 +3960,86 @@ export default function TeacherDashboard() {
                         </div>
                     </div>
                 )}
+
+                {/* ── Student Detailed Performance Dashboard Modal ── */}
+                {selectedPerformanceStudent !== null && (
+                    <div style={{
+                        position: 'fixed',
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                        backdropFilter: 'blur(4px)',
+                        zIndex: 9999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '1.5rem'
+                    }}>
+                        <div style={{
+                            backgroundColor: '#fff',
+                            borderRadius: '1rem',
+                            width: '100%',
+                            maxWidth: '1200px',
+                            maxHeight: '90vh',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                            overflow: 'hidden'
+                        }}>
+                            {/* Modal Header */}
+                            <div style={{
+                                padding: '1rem 1.5rem',
+                                borderBottom: '1px solid #e2e8f0',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                background: 'linear-gradient(135deg, #1a365d 0%, #2a4365 100%)',
+                                color: '#fff'
+                            }}>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, fontFamily: 'Outfit, sans-serif' }}>
+                                        Student Performance Profile: {selectedPerformanceStudent.name}
+                                    </h3>
+                                    <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', opacity: 0.85 }}>
+                                        {selectedPerformanceStudent.className ? selectedPerformanceStudent.className.replace(/^Class_/i, 'Class ') : ''} {selectedPerformanceStudent.rollNo ? `• Roll No: ${selectedPerformanceStudent.rollNo}` : ''}
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => setSelectedPerformanceStudent(null)}
+                                    style={{
+                                        background: 'rgba(255, 255, 255, 0.2)',
+                                        border: 'none',
+                                        color: '#fff',
+                                        width: '32px',
+                                        height: '32px',
+                                        borderRadius: '50%',
+                                        cursor: 'pointer',
+                                        fontSize: '1rem',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        transition: 'background 0.2s'
+                                    }}
+                                    title="Close"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+
+                            {/* Modal Body */}
+                            <div style={{ padding: '1.5rem', overflowY: 'auto', flex: 1, backgroundColor: '#f8fafc' }}>
+                                <StudentDashboardView
+                                    studentName={selectedPerformanceStudent.name}
+                                    editable={false}
+                                />
+                            </div>
+                        </div>
+                    </div>
+                )}
             </main>
         </>
     );
 }
+

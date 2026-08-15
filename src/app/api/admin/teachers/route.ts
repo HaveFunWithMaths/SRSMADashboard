@@ -8,7 +8,8 @@ import {
     updateTeacher,
     deleteTeacher,
     addTeacherMapping,
-    deleteTeacherMapping
+    deleteTeacherMapping,
+    addTeacherLog
 } from '@/lib/db';
 
 export async function GET(req: Request) {
@@ -46,6 +47,8 @@ export async function POST(req: Request) {
     try {
         const body = await req.json();
         const { action } = body;
+        const adminName = session.user.name || session.user.username || 'Admin';
+        const adminUsername = session.user.username || session.user.name || 'admin';
 
         if (action === 'addTeacher') {
             const { name, password } = body;
@@ -53,6 +56,14 @@ export async function POST(req: Request) {
                 return NextResponse.json({ error: 'Missing name or password' }, { status: 400 });
             }
             await addTeacher(name, password);
+
+            await addTeacherLog({
+                teacherUsername: adminUsername,
+                teacherName: adminName,
+                actionType: 'ADD_TEACHER',
+                description: `${adminName} Added teacher account for ${name}`
+            });
+
             return NextResponse.json({ success: true, message: 'Teacher added successfully' });
         } else if (action === 'addMapping') {
             const { teacherUsername, className, subject } = body;
@@ -60,6 +71,17 @@ export async function POST(req: Request) {
                 return NextResponse.json({ error: 'Missing mapping details' }, { status: 400 });
             }
             await addTeacherMapping(teacherUsername, className, subject);
+
+            const displayClass = className.replace(/^Class_/i, '');
+            await addTeacherLog({
+                teacherUsername: teacherUsername,
+                teacherName: teacherUsername,
+                actionType: 'ADD_CLASS',
+                description: `${teacherUsername} Added class ${displayClass} (${subject})`,
+                className: className.startsWith('Class_') ? className : `Class_${className}`,
+                subject
+            });
+
             return NextResponse.json({ success: true, message: 'Mapping added successfully' });
         } else {
             return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
@@ -131,3 +153,4 @@ export async function DELETE(req: Request) {
         return NextResponse.json({ error: e.message || 'Failed to delete' }, { status: 500 });
     }
 }
+
